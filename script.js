@@ -74,6 +74,9 @@ let evenementSelectionne = null;
 // Date située au début de la frise
 const debutVisibleFrise = convertirEnJours(1, 1, -500);
 
+// Échelle de la frise : nombre de pixels par jour
+const pixelsParJour = 0.1;
+
 // Niveau de zoom
 let coefficient = 0.2;
 
@@ -98,12 +101,12 @@ let lignes = [];
 // 1 mois = 30 jours
 
 function convertirEnJours(jour, mois, annee) {
+    const date = new Date(0);
 
-    return (
-        annee * 365 +
-        (mois - 1) * 30 +
-        (jour - 1)
-    );
+    date.setUTCHours(0, 0, 0, 0);
+    date.setUTCFullYear(annee, mois - 1, jour);
+
+    return Math.floor(date.getTime() / 86400000);
 }
 
 
@@ -390,7 +393,7 @@ creerNouvelElement.addEventListener("click", function () {
     // --------------------------------------------------------
 
     let position =
-        (debut - debutVisibleFrise);
+        (debut - debutVisibleFrise) * pixelsParJour;
 
 
     evenement.style.left =
@@ -1067,8 +1070,8 @@ confirmerModification.addEventListener(
 
         evenement.style.left =
             (
-                debut -
-                debutVisibleFrise
+                (debut - debutVisibleFrise) *
+                pixelsParJour
             ) +
             "px";
 
@@ -1492,8 +1495,8 @@ function appliquerDonnees(
 
     evenement.style.left =
         (
-            donnees.debut -
-            debutVisibleFrise
+            (donnees.debut - debutVisibleFrise) *
+            pixelsParJour
         ) +
         "px";
 
