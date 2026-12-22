@@ -1,1751 +1,276 @@
-// ============================================================
-// FRIZE CHRONOLOGIQUE — VERSION 1.0.2
-// ============================================================
+// Frise chronologique — version 2.0
+const $ = id => document.getElementById(id);
+const CLE = "friseChronologique", JOUR = 86400000, AN = 365.2425;
+const workspace = $("workspace");
+workspace.innerHTML = '<div id="traits"></div><div id="axe"></div><div class="graduations"></div><div id="evenements"></div>';
+const graduations = workspace.querySelector(".graduations");
 
+let evenements = [], passe = [], futur = [], idModifie = null;
+let ppj = 0.1, offsetX = 0, offsetY = 0; // ppj = pixels par jour
 
-// ============================================================
-// ÉLÉMENTS HTML
-// ============================================================
+// ---------- Dates ----------
+// Une année négative veut dire « avant J.-C. » (-44 = 44 av. J.-C.)
+function enJours(j, m, a) {
+    const d = new Date(0);
+    d.setUTCFullYear(a < 0 ? a + 1 : a, m - 1, j);
+    return Math.round(d.getTime() / JOUR);
+}
+function dateValide(j, m, a) {
+    if (!Number.isInteger(a) || a === 0 || Math.abs(a) > 100000) return false;
+    return new Date(enJours(j, m, a) * JOUR).getUTCDate() === j;
+}
+const texteDate = (j, m, a) => `${j}/${m}/${a < 0 ? -a + " av. J.-C." : a}`;
+const debutDe = e => enJours(e.jourDebut, e.moisDebut, e.anneeDebut);
+const finDe = e => enJours(e.jourFin, e.moisFin, e.anneeFin);
 
-const workspace = document.getElementById("workspace");
-const timeline = document.querySelector(".timeline");
-const timelineEvents = document.querySelector(".timelineEvents");
-
-
-// ============================================================
-// SAUVEGARDE
-// ============================================================
-
-const sauvegarder = document.getElementById("sauvegarder");
-const modalSauvegarder = document.getElementById("modalSauvegarder");
-const confirmerSauvegarder = document.getElementById("confirmerSauvegarder");
-const annulerSauvegarder = document.getElementById("annulerSauvegarder");
-
-
-// ============================================================
-// NOUVEL ÉLÉMENT
-// ============================================================
-
-const nouvelElement = document.getElementById("nouvelElement");
-const modalNouvelElement = document.getElementById("modalNouvelElement");
-const creerNouvelElement = document.getElementById("creerNouvelElement");
-const annulerNouvelElement = document.getElementById("annulerNouvelElement");
-
-
-// ============================================================
-// MODIFICATION
-// ============================================================
-
-const modalModifierEvenement =
-    document.getElementById("modalModifierEvenement");
-
-const confirmerModification =
-    document.getElementById("confirmerModification");
-
-const supprimerEvenement =
-    document.getElementById("supprimerEvenement");
-
-const annulerModification =
-    document.getElementById("annulerModification");
-
-
-// ============================================================
-// HISTORIQUE
-// ============================================================
-
-const boutonAnnuler = document.getElementById("annuler");
-const boutonRefaire = document.getElementById("refaire");
-
-let historique = [];
-let historiqueRefait = [];
-
-
-// ============================================================
-// ÉVÉNEMENT SÉLECTIONNÉ
-// ============================================================
-
-let evenementSelectionne = null;
-
-
-// ============================================================
-// PARAMÈTRES DE LA FRISE
-// ============================================================
-
-// Date située au début de la frise
-const debutVisibleFrise = convertirEnJours(1, 1, -500);
-
-// Échelle de la frise : nombre de pixels par jour
-const pixelsParJour = 0.1;
-
-// Niveau de zoom
-let coefficient = 0.2;
-
-// Déplacement de la frise
-let offsetX = 0;
-let offsetY = 0;
-
-
-// ============================================================
-// LIGNES DE LA FRISE
-// ============================================================
-
-let lignes = [];
-
-
-// ============================================================
-// CONVERSION DES DATES
-// ============================================================
-
-// Approximation :
-// 1 année = 365 jours
-// 1 mois = 30 jours
-
-function convertirEnJours(jour, mois, annee) {
-    const date = new Date(0);
-
-    date.setUTCHours(0, 0, 0, 0);
-    date.setUTCFullYear(annee, mois - 1, jour);
-
-    return Math.floor(date.getTime() / 86400000);
+// ---------- Affichage ----------
+function creer(classe, parent, styles) {
+    const el = document.createElement("div");
+    el.className = classe;
+    Object.assign(el.style, styles);
+    parent.appendChild(el);
+    return el;
 }
 
+function dessiner() {
+    const largeur = workspace.clientWidth;
+    $("niveauZoom").textContent = (ppj < 0.001 ? "<1" : Math.round(ppj * 1000)) + "%";
+    $("axe").style.top = 40 + offsetY + "px";
+    graduations.style.top = 40 + offsetY + "px";
+    dessinerGraduations(largeur);
 
-// ============================================================
-// MISE À JOUR DE LA FRISE
-// ============================================================
+    $("evenements").innerHTML = "";
+    $("traits").innerHTML = "";
+    const lignes = []; // bord droit occupé sur chaque ligne
+    [...evenements].sort((a, b) => debutDe(a) - debutDe(b)).forEach(e => {
+        const x = debutDe(e) * ppj;
+        const l = Math.max((finDe(e) - debutDe(e)) * ppj, 140);
+        let ligne = lignes.findIndex(bord => bord + 8 <= x);
+        if (ligne === -1) ligne = lignes.length;
+        lignes[ligne] = x + l;
 
-function mettreAJourFrise() {
+        const gauche = Math.max(x + offsetX, -20);
+        const droite = Math.min(x + l + offsetX, largeur + 20);
+        if (droite <= gauche) return;
+        const haut = 90 + ligne * 76;
 
-    timeline.style.transform =
-        `translate(${offsetX}px, ${offsetY}px) scale(${coefficient})`;
-}
-
-
-// ============================================================
-// ZOOM
-// ============================================================
-
-// Création des boutons si nécessaire
-let zoomPlus = document.getElementById("zoomPlus");
-let zoomMoins = document.getElementById("zoomMoins");
-
-
-// Si les boutons existent dans le HTML
-if (zoomPlus) {
-
-    zoomPlus.addEventListener("click", function (event) {
-
-        event.stopPropagation();
-
-        coefficient += 0.1;
-
-        if (coefficient > 3) {
-            coefficient = 3;
-        }
-
-        mettreAJourFrise();
-
-    });
-}
-
-
-if (zoomMoins) {
-
-    zoomMoins.addEventListener("click", function (event) {
-
-        event.stopPropagation();
-
-        coefficient -= 0.1;
-
-        if (coefficient < 0.1) {
-            coefficient = 0.1;
-        }
-
-        mettreAJourFrise();
-
-    });
-}
-
-
-// ============================================================
-// SAUVEGARDE
-// ============================================================
-
-sauvegarder.addEventListener("click", function () {
-
-    modalSauvegarder.style.display = "flex";
-
-});
-
-
-annulerSauvegarder.addEventListener("click", function () {
-
-    modalSauvegarder.style.display = "none";
-
-});
-
-
-confirmerSauvegarder.addEventListener("click", function () {
-
-    sauvegarderFrise();
-
-    modalSauvegarder.style.display = "none";
-
-    alert("La frise a été sauvegardée !");
-
-});
-
-
-// ============================================================
-// SAUVEGARDER LA FRISE
-// ============================================================
-
-function sauvegarderFrise() {
-
-    let donnees = [];
-
-    document.querySelectorAll(".evenement").forEach(function (evenement) {
-
-        donnees.push({
-
-            titre: evenement.donnees.titre,
-
-            jourDebut: evenement.donnees.jourDebut,
-            moisDebut: evenement.donnees.moisDebut,
-            anneeDebut: evenement.donnees.anneeDebut,
-
-            jourFin: evenement.donnees.jourFin,
-            moisFin: evenement.donnees.moisFin,
-            anneeFin: evenement.donnees.anneeFin,
-
-            couleur: evenement.donnees.couleur,
-
-            ligne: evenement.donnees.ligne
-
+        creer("trait", $("traits"), {
+            left: x + offsetX + "px", top: 40 + offsetY + "px",
+            height: haut - 40 + "px", background: e.couleur
         });
 
+        const bouton = document.createElement("button");
+        bouton.className = "evenement";
+        bouton.dataset.id = e.id;
+        const [r, v, b] = [1, 3, 5].map(i => parseInt(e.couleur.slice(i, i + 2), 16));
+        Object.assign(bouton.style, {
+            left: gauche + "px", width: droite - gauche + "px", top: haut + offsetY + "px",
+            background: e.couleur, color: r * 0.3 + v * 0.6 + b * 0.1 > 140 ? "black" : "white"
+        });
+        const debut = texteDate(e.jourDebut, e.moisDebut, e.anneeDebut);
+        const fin = texteDate(e.jourFin, e.moisFin, e.anneeFin);
+        creer("titreEvenement", bouton).textContent = e.titre;
+        creer("dateEvenement", bouton).textContent = debut === fin ? debut : debut + " → " + fin;
+        bouton.title = e.titre + " : " + debut + " → " + fin;
+        bouton.addEventListener("click", ev => { if (ev.detail === 0) ouvrirModification(e.id); }); // clavier
+        $("evenements").appendChild(bouton);
     });
-
-
-    localStorage.setItem(
-        "friseChronologique",
-        JSON.stringify(donnees)
-    );
-
 }
 
+function dessinerGraduations(largeur) {
+    graduations.innerHTML = "";
+    const annee = x => Math.max(-100000, Math.min(100000,
+        1970 + (x - offsetX) / ppj / AN));
+    const tick = (jours, texte) =>
+        creer("graduation", graduations, { left: jours * ppj + offsetX + "px" })
+            .appendChild(document.createElement("span")).textContent = texte;
+    const debut = Math.floor(annee(-100)), fin = Math.ceil(annee(largeur + 100));
 
-// ============================================================
-// OUVRIR "NOUVEL ÉLÉMENT"
-// ============================================================
-
-nouvelElement.addEventListener("click", function () {
-
-    modalNouvelElement.style.display = "flex";
-
-});
-
-
-annulerNouvelElement.addEventListener("click", function () {
-
-    modalNouvelElement.style.display = "none";
-
-});
-
-
-// ============================================================
-// CRÉER UN ÉVÉNEMENT
-// ============================================================
-
-creerNouvelElement.addEventListener("click", function () {
-
-
-    // --------------------------------------------------------
-    // Récupération des valeurs
-    // --------------------------------------------------------
-
-    let titre =
-        document.getElementById("titre").value.trim();
-
-
-    let jourDebut =
-        parseInt(document.getElementById("jourDebut").value);
-
-
-    let moisDebut =
-        parseInt(document.getElementById("moisDebut").value);
-
-
-    let anneeDebut =
-        parseInt(document.getElementById("anneeDebut").value);
-
-
-    let jourFin =
-        parseInt(document.getElementById("jourFin").value);
-
-
-    let moisFin =
-        parseInt(document.getElementById("moisFin").value);
-
-
-    let anneeFin =
-        parseInt(document.getElementById("anneeFin").value);
-
-
-    let couleur =
-        document.getElementById("couleur").value;
-
-
-    // --------------------------------------------------------
-    // Vérification
-    // --------------------------------------------------------
-
-    if (
-        !titre ||
-        isNaN(jourDebut) ||
-        isNaN(moisDebut) ||
-        isNaN(anneeDebut) ||
-        isNaN(jourFin) ||
-        isNaN(moisFin) ||
-        isNaN(anneeFin)
-    ) {
-
-        alert("Merci de remplir tous les champs.");
-
+    if (ppj * 30 >= 75) { // zoom fort : on affiche les mois
+        for (let a = debut; a <= fin; a++) {
+            for (let m = 1; m <= 12; m++) {
+                const h = a <= 0 ? a - 1 : a;
+                const j = enJours(1, m, h), x = j * ppj + offsetX;
+                if (x > -100 && x < largeur + 100) tick(j, `${m}/${h < 0 ? -h + " av. J.-C." : h}`);
+            }
+        }
         return;
-
     }
-
-
-    // --------------------------------------------------------
-    // Conversion des dates
-    // --------------------------------------------------------
-
-    let debut =
-        convertirEnJours(
-            jourDebut,
-            moisDebut,
-            anneeDebut
-        );
-
-
-    let fin =
-        convertirEnJours(
-            jourFin,
-            moisFin,
-            anneeFin
-        );
-
-
-    if (fin < debut) {
-
-        alert(
-            "La date de fin doit être après la date de début."
-        );
-
-        return;
-
+    const pas = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]
+        .find(p => p * AN * ppj >= 100) || 100000;
+    for (let n = Math.ceil(debut / pas) * pas; n <= fin; n += pas) {
+        const h = n || 1; // il n'y a pas d'année 0
+        tick(enJours(1, 1, h), h < 0 ? -h + " av. J.-C." : h);
     }
+}
 
-
-    // --------------------------------------------------------
-    // Recherche d'une ligne disponible
-    // --------------------------------------------------------
-
-    let ligne = trouverLigneDisponible(
-        debut,
-        fin
-    );
-
-
-    // --------------------------------------------------------
-    // Création de la ligne si nécessaire
-    // --------------------------------------------------------
-
-    if (!lignes[ligne]) {
-
-        lignes[ligne] = [];
-
+// ---------- Zoom ----------
+function zoomer(facteur, x = workspace.clientWidth / 2) {
+    const nouveau = Math.max(0.0005, Math.min(20, ppj * facteur));
+    offsetX = x - (x - offsetX) * nouveau / ppj; // le point visé ne bouge pas
+    ppj = nouveau;
+    dessiner();
+}
+function toutVoir() {
+    const l = workspace.clientWidth;
+    let min = enJours(1, 1, 1900), max = enJours(1, 1, 2030);
+    if (evenements.length) {
+        min = Math.min(...evenements.map(debutDe));
+        max = Math.max(...evenements.map(finDe));
     }
-
-
-    // --------------------------------------------------------
-    // Création de l'événement
-    // --------------------------------------------------------
-
-    let evenement =
-        document.createElement("div");
-
-
-    evenement.classList.add("evenement");
-
-
-    evenement.style.top =
-        (ligne * 100 + 20) + "px";
-
-
-    evenement.style.backgroundColor =
-        couleur;
-
-
-    // --------------------------------------------------------
-    // Position horizontale
-    // --------------------------------------------------------
-
-    let position =
-        (debut - debutVisibleFrise) * pixelsParJour;
-
-
-    evenement.style.left =
-        position + "px";
-
-
-    // --------------------------------------------------------
-    // Largeur
-    // --------------------------------------------------------
-
-    let largeur =
-        (fin - debut);
-
-
-    largeur =
-        Math.max(largeur, 120);
-
-
-    evenement.style.width =
-        largeur + "px";
-
-
-    // --------------------------------------------------------
-    // Titre
-    // --------------------------------------------------------
-
-    let titreElement =
-        document.createElement("div");
-
-
-    titreElement.classList.add("titreEvenement");
-
-
-    titreElement.textContent =
-        titre;
-
-
-    // --------------------------------------------------------
-    // Dates
-    // --------------------------------------------------------
-
-    let dateElement =
-        document.createElement("div");
-
-
-    dateElement.classList.add("dateEvenement");
-
-
-    dateElement.textContent =
-        formaterDate(
-            jourDebut,
-            moisDebut,
-            anneeDebut
-        )
-        +
-        " → "
-        +
-        formaterDate(
-            jourFin,
-            moisFin,
-            anneeFin
-        );
-
-
-    // --------------------------------------------------------
-    // Trait de début
-    // --------------------------------------------------------
-
-    let traitDebut =
-        document.createElement("div");
-
-
-    traitDebut.classList.add(
-        "traitDebut"
-    );
-
-
-    // --------------------------------------------------------
-    // Trait de fin
-    // --------------------------------------------------------
-
-    let traitFin =
-        document.createElement("div");
-
-
-    traitFin.classList.add(
-        "traitFin"
-    );
-
-
-    // --------------------------------------------------------
-    // Ajout dans l'événement
-    // --------------------------------------------------------
-
-    evenement.appendChild(
-        titreElement
-    );
-
-
-    evenement.appendChild(
-        dateElement
-    );
-
-
-    evenement.appendChild(
-        traitDebut
-    );
-
-
-    evenement.appendChild(
-        traitFin
-    );
-
-
-    // --------------------------------------------------------
-    // Données
-    // --------------------------------------------------------
-
-    evenement.donnees = {
-
-        titre: titre,
-
-        jourDebut: jourDebut,
-        moisDebut: moisDebut,
-        anneeDebut: anneeDebut,
-
-        jourFin: jourFin,
-        moisFin: moisFin,
-        anneeFin: anneeFin,
-
-        couleur: couleur,
-
-        debut: debut,
-        fin: fin,
-
-        ligne: ligne
-
-    };
-
-
-    // --------------------------------------------------------
-    // Clic sur l'événement
-    // --------------------------------------------------------
-
-    evenement.addEventListener(
-        "click",
-        function (event) {
-
-            event.stopPropagation();
-
-            selectionnerEvenement(
-                evenement
-            );
-
-        }
-    );
-
-
-    // --------------------------------------------------------
-    // Ajout dans la ligne
-    // --------------------------------------------------------
-
-    lignes[ligne].push({
-
-        debut: debut,
-
-        fin: fin,
-
-        element: evenement
-
-    });
-
-
-    // --------------------------------------------------------
-    // Ajout dans la page
-    // --------------------------------------------------------
-
-    timelineEvents.appendChild(
-        evenement
-    );
-
-
-    // --------------------------------------------------------
-    // Historique
-    // --------------------------------------------------------
-
-    historique.push({
-
-        type: "creation",
-
-        element: evenement,
-
-        ligne: ligne,
-
-        debut: debut,
-
-        fin: fin
-
-    });
-
-
-    historiqueRefait = [];
-
-
-    // --------------------------------------------------------
-    // Fermeture
-    // --------------------------------------------------------
-
-    modalNouvelElement.style.display =
-        "none";
-
-
-    // --------------------------------------------------------
-    // Nettoyage des champs
-    // --------------------------------------------------------
-
-    document.getElementById(
-        "titre"
-    ).value = "";
-
-
-    // --------------------------------------------------------
-    // Centrer la vue sur l'événement
-    // --------------------------------------------------------
-
-    centrerSurEvenement(
-        evenement
-    );
-
+    ppj = Math.max(0.0005, Math.min(20, Math.max(l - 200, 100) / Math.max(max - min, 365)));
+    offsetX = 30 - min * ppj;
+    offsetY = 0;
+    dessiner();
+}
+$("zoomPlus").onclick = () => zoomer(1.4);
+$("zoomMoins").onclick = () => zoomer(1 / 1.4);
+workspace.addEventListener("wheel", e => {
+    e.preventDefault();
+    zoomer(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - workspace.getBoundingClientRect().left);
+}, { passive: false });
+
+const boutonVue = document.createElement("button");
+boutonVue.textContent = "Tout voir";
+boutonVue.onclick = toutVoir;
+document.querySelector("header").appendChild(boutonVue);
+
+// ---------- Déplacement à la souris et au doigt, pincement ----------
+const doigts = new Map();
+let bouge = 0, idTouche = null;
+workspace.addEventListener("pointerdown", e => {
+    if (!doigts.size) {
+        bouge = 0;
+        idTouche = e.target.closest(".evenement")?.dataset.id;
+    }
+    doigts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    workspace.setPointerCapture(e.pointerId);
+});
+workspace.addEventListener("pointermove", e => {
+    const p = doigts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    const autre = [...doigts.entries()].find(([id]) => id !== e.pointerId)?.[1];
+    bouge += Math.abs(dx) + Math.abs(dy);
+    doigts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (autre) {
+        bouge += 10;
+        const avant = Math.hypot(p.x - autre.x, p.y - autre.y);
+        const apres = Math.hypot(e.clientX - autre.x, e.clientY - autre.y);
+        const milieu = (e.clientX + autre.x) / 2 - workspace.getBoundingClientRect().left;
+        if (avant > 0) zoomer(apres / avant, milieu);
+    } else {
+        offsetX += dx;
+        offsetY = Math.min(0, offsetY + dy);
+        dessiner();
+    }
+});
+function lacher(e) {
+    if (!doigts.delete(e.pointerId)) return;
+    if (e.type === "pointerup" && !doigts.size && bouge < 8 && idTouche) ouvrirModification(Number(idTouche));
+}
+workspace.addEventListener("pointerup", lacher);
+workspace.addEventListener("pointercancel", lacher);
+
+// ---------- Formulaires ----------
+const champs = ["jourDebut", "moisDebut", "anneeDebut", "jourFin", "moisFin", "anneeFin"];
+const nomModif = n => "modifier" + n[0].toUpperCase() + n.slice(1);
+const afficher = (id, oui) => $(id).style.display = oui ? "flex" : "none";
+
+function lire(nom) {
+    const e = { titre: $(nom("titre")).value.trim(), couleur: $(nom("couleur")).value };
+    champs.forEach(c => e[c] = $(nom(c)).value === "" ? NaN : Number($(nom(c)).value));
+    // Date de fin laissée vide : événement d'un seul jour
+    if (isNaN(e.jourFin) && isNaN(e.anneeFin)) {
+        Object.assign(e, { jourFin: e.jourDebut, moisFin: e.moisDebut, anneeFin: e.anneeDebut });
+    }
+    if (!e.titre) return alert("Merci d'indiquer un titre.");
+    if (!dateValide(e.jourDebut, e.moisDebut, e.anneeDebut) || !dateValide(e.jourFin, e.moisFin, e.anneeFin)) {
+        return alert("Date incomplète ou impossible (l'année 0 n'existe pas).");
+    }
+    if (finDe(e) < debutDe(e)) return alert("La date de fin doit être après la date de début.");
+    return e;
+}
+
+// Toute modification passe par ici, ce qui permet d'annuler et de refaire
+function changer(liste) {
+    passe.push(evenements);
+    futur = [];
+    evenements = liste;
+    dessiner();
+}
+
+$("nouvelElement").onclick = () => afficher("modalNouvelElement", true);
+$("annulerNouvelElement").onclick = () => afficher("modalNouvelElement", false);
+$("creerNouvelElement").onclick = () => {
+    const e = lire(n => n);
+    if (!e) return;
+    e.id = Math.max(0, ...evenements.map(x => x.id)) + 1;
+    changer([...evenements, e]);
+    ["titre", "jourDebut", "anneeDebut", "jourFin", "anneeFin"].forEach(c => $(c).value = "");
+    afficher("modalNouvelElement", false);
+    offsetX = workspace.clientWidth / 2 - debutDe(e) * ppj;
+    offsetY = 0;
+    dessiner();
+};
+
+function ouvrirModification(id) {
+    const e = evenements.find(x => x.id === id);
+    if (!e) return;
+    idModifie = id;
+    ["titre", "couleur", ...champs].forEach(c => $(nomModif(c)).value = e[c]);
+    afficher("modalModifierEvenement", true);
+}
+$("annulerModification").onclick = () => afficher("modalModifierEvenement", false);
+$("confirmerModification").onclick = () => {
+    const e = lire(nomModif);
+    if (!e) return;
+    changer(evenements.map(x => x.id === idModifie ? { ...e, id: idModifie } : x));
+    afficher("modalModifierEvenement", false);
+};
+$("supprimerEvenement").onclick = () => {
+    changer(evenements.filter(x => x.id !== idModifie));
+    afficher("modalModifierEvenement", false);
+};
+
+// ---------- Annuler / refaire ----------
+function voyager(source, cible) {
+    if (!source.length) return;
+    cible.push(evenements);
+    evenements = source.pop();
+    dessiner();
+}
+$("annuler").onclick = () => voyager(passe, futur);
+$("refaire").onclick = () => voyager(futur, passe);
+
+// ---------- Sauvegarde et rechargement ----------
+let enregistre = "[]";
+$("sauvegarder").onclick = () => afficher("modalSauvegarder", true);
+$("annulerSauvegarder").onclick = () => afficher("modalSauvegarder", false);
+$("confirmerSauvegarder").onclick = () => {
+    afficher("modalSauvegarder", false);
+    try {
+        const texte = JSON.stringify(evenements);
+        localStorage.setItem(CLE, texte);
+        enregistre = texte;
+        alert("La frise a été sauvegardée !");
+    } catch (err) {
+        alert("La sauvegarde a échoué : le navigateur bloque le stockage.");
+    }
+};
+window.addEventListener("beforeunload", e => {
+    if (JSON.stringify(evenements) !== enregistre) {
+        e.preventDefault();
+        e.returnValue = "";
+    }
 });
 
-
-// ============================================================
-// TROUVER UNE LIGNE DISPONIBLE
-// ============================================================
-
-function trouverLigneDisponible(
-    debut,
-    fin,
-    ligneExclue = null
-) {
-
-    let ligne = 0;
-
-
-    while (true) {
-
-        if (!lignes[ligne]) {
-
-            return ligne;
-
-        }
-
-
-        let collision = false;
-
-
-        for (
-            let element of lignes[ligne]
-        ) {
-
-            if (
-                element.element === ligneExclue
-            ) {
-
-                continue;
-
-            }
-
-
-            if (
-                !(fin <= element.debut ||
-                  debut >= element.fin)
-            ) {
-
-                collision = true;
-
-                break;
-
-            }
-
-        }
-
-
-        if (!collision) {
-
-            return ligne;
-
-        }
-
-
-        ligne++;
-
-    }
-
+try {
+    const lu = JSON.parse(localStorage.getItem(CLE)) || [];
+    evenements = lu.map((e, i) => ({ ...e, id: i + 1 }));
+    enregistre = JSON.stringify(evenements);
+} catch (err) {
+    alert("Impossible de relire la frise sauvegardée.");
 }
-
-
-// ============================================================
-// FORMATER UNE DATE
-// ============================================================
-
-function formaterDate(
-    jour,
-    mois,
-    annee
-) {
-
-    return (
-        jour +
-        "/" +
-        mois +
-        "/" +
-        annee
-    );
-
-}
-
-
-// ============================================================
-// SÉLECTIONNER UN ÉVÉNEMENT
-// ============================================================
-
-function selectionnerEvenement(
-    evenement
-) {
-
-    if (
-        evenementSelectionne !== null
-    ) {
-
-        evenementSelectionne.classList.remove(
-            "selectionne"
-        );
-
-    }
-
-
-    evenementSelectionne =
-        evenement;
-
-
-    evenement.classList.add(
-        "selectionne"
-    );
-
-
-    ouvrirModification(
-        evenement
-    );
-
-}
-
-
-// ============================================================
-// OUVRIR MODIFICATION
-// ============================================================
-
-function ouvrirModification(
-    evenement
-) {
-
-    let donnees =
-        evenement.donnees;
-
-
-    document.getElementById(
-        "modifierTitre"
-    ).value =
-        donnees.titre;
-
-
-    document.getElementById(
-        "modifierJourDebut"
-    ).value =
-        donnees.jourDebut;
-
-
-    document.getElementById(
-        "modifierMoisDebut"
-    ).value =
-        donnees.moisDebut;
-
-
-    document.getElementById(
-        "modifierAnneeDebut"
-    ).value =
-        donnees.anneeDebut;
-
-
-    document.getElementById(
-        "modifierJourFin"
-    ).value =
-        donnees.jourFin;
-
-
-    document.getElementById(
-        "modifierMoisFin"
-    ).value =
-        donnees.moisFin;
-
-
-    document.getElementById(
-        "modifierAnneeFin"
-    ).value =
-        donnees.anneeFin;
-
-
-    document.getElementById(
-        "modifierCouleur"
-    ).value =
-        donnees.couleur;
-
-
-    modalModifierEvenement.style.display =
-        "flex";
-
-}
-
-
-// ============================================================
-// FERMER MODIFICATION
-// ============================================================
-
-annulerModification.addEventListener(
-    "click",
-    function () {
-
-        fermerModification();
-
-    }
-);
-
-
-function fermerModification() {
-
-    modalModifierEvenement.style.display =
-        "none";
-
-
-    if (
-        evenementSelectionne !== null
-    ) {
-
-        evenementSelectionne.classList.remove(
-            "selectionne"
-        );
-
-    }
-
-
-    evenementSelectionne = null;
-
-}
-
-
-// ============================================================
-// MODIFIER UN ÉVÉNEMENT
-// ============================================================
-
-confirmerModification.addEventListener(
-    "click",
-    function () {
-
-
-        if (
-            evenementSelectionne === null
-        ) {
-
-            return;
-
-        }
-
-
-        let evenement =
-            evenementSelectionne;
-
-
-        let anciennesDonnees = {
-            ...evenement.donnees
-        };
-
-
-        // ----------------------------------------------------
-        // Nouvelles valeurs
-        // ----------------------------------------------------
-
-        let titre =
-            document.getElementById(
-                "modifierTitre"
-            ).value.trim();
-
-
-        let jourDebut =
-            parseInt(
-                document.getElementById(
-                    "modifierJourDebut"
-                ).value
-            );
-
-
-        let moisDebut =
-            parseInt(
-                document.getElementById(
-                    "modifierMoisDebut"
-                ).value
-            );
-
-
-        let anneeDebut =
-            parseInt(
-                document.getElementById(
-                    "modifierAnneeDebut"
-                ).value
-            );
-
-
-        let jourFin =
-            parseInt(
-                document.getElementById(
-                    "modifierJourFin"
-                ).value
-            );
-
-
-        let moisFin =
-            parseInt(
-                document.getElementById(
-                    "modifierMoisFin"
-                ).value
-            );
-
-
-        let anneeFin =
-            parseInt(
-                document.getElementById(
-                    "modifierAnneeFin"
-                ).value
-            );
-
-
-        let couleur =
-            document.getElementById(
-                "modifierCouleur"
-            ).value;
-
-
-        // ----------------------------------------------------
-        // Vérification
-        // ----------------------------------------------------
-
-        if (
-            !titre ||
-            isNaN(jourDebut) ||
-            isNaN(moisDebut) ||
-            isNaN(anneeDebut) ||
-            isNaN(jourFin) ||
-            isNaN(moisFin) ||
-            isNaN(anneeFin)
-        ) {
-
-            alert(
-                "Merci de remplir tous les champs."
-            );
-
-            return;
-
-        }
-
-
-        let debut =
-            convertirEnJours(
-                jourDebut,
-                moisDebut,
-                anneeDebut
-            );
-
-
-        let fin =
-            convertirEnJours(
-                jourFin,
-                moisFin,
-                anneeFin
-            );
-
-
-        if (fin < debut) {
-
-            alert(
-                "La date de fin doit être après la date de début."
-            );
-
-            return;
-
-        }
-
-
-        // ----------------------------------------------------
-        // Ligne actuelle
-        // ----------------------------------------------------
-
-        let ancienneLigne =
-            evenement.donnees.ligne;
-
-
-        // Retirer temporairement de sa ligne
-
-        lignes[ancienneLigne] =
-            lignes[ancienneLigne].filter(
-                function (element) {
-
-                    return (
-                        element.element !== evenement
-                    );
-
-                }
-            );
-
-
-        // Chercher une nouvelle ligne
-
-        let nouvelleLigne =
-            trouverLigneDisponible(
-                debut,
-                fin
-            );
-
-
-        if (!lignes[nouvelleLigne]) {
-
-            lignes[nouvelleLigne] = [];
-
-        }
-
-
-        // ----------------------------------------------------
-        // Mise à jour des données
-        // ----------------------------------------------------
-
-        evenement.donnees = {
-
-            titre: titre,
-
-            jourDebut: jourDebut,
-            moisDebut: moisDebut,
-            anneeDebut: anneeDebut,
-
-            jourFin: jourFin,
-            moisFin: moisFin,
-            anneeFin: anneeFin,
-
-            couleur: couleur,
-
-            debut: debut,
-            fin: fin,
-
-            ligne: nouvelleLigne
-
-        };
-
-
-        // ----------------------------------------------------
-        // Mise à jour visuelle
-        // ----------------------------------------------------
-
-        evenement.style.backgroundColor =
-            couleur;
-
-
-        evenement.style.top =
-            (nouvelleLigne * 100 + 20) +
-            "px";
-
-
-        evenement.style.left =
-            (
-                (debut - debutVisibleFrise) *
-                pixelsParJour
-            ) +
-            "px";
-
-
-        evenement.style.width =
-            Math.max(
-                fin - debut,
-                120
-            ) + "px";
-
-
-        // Titre
-
-        evenement.querySelector(
-            ".titreEvenement"
-        ).textContent =
-            titre;
-
-
-        // Dates
-
-        evenement.querySelector(
-            ".dateEvenement"
-        ).textContent =
-            formaterDate(
-                jourDebut,
-                moisDebut,
-                anneeDebut
-            )
-            +
-            " → "
-            +
-            formaterDate(
-                jourFin,
-                moisFin,
-                anneeFin
-            );
-
-
-        // ----------------------------------------------------
-        // Ajouter à la nouvelle ligne
-        // ----------------------------------------------------
-
-        lignes[nouvelleLigne].push({
-
-            debut: debut,
-
-            fin: fin,
-
-            element: evenement
-
-        });
-
-
-        // ----------------------------------------------------
-        // Historique
-        // ----------------------------------------------------
-
-        historique.push({
-
-            type: "modification",
-
-            element: evenement,
-
-            anciennesDonnees:
-                anciennesDonnees,
-
-            nouvellesDonnees:
-                {
-                    ...evenement.donnees
-                }
-
-        });
-
-
-        historiqueRefait = [];
-
-
-        fermerModification();
-
-    }
-);
-
-
-// ============================================================
-// SUPPRIMER UN ÉVÉNEMENT
-// ============================================================
-
-supprimerEvenement.addEventListener(
-    "click",
-    function () {
-
-
-        if (
-            evenementSelectionne === null
-        ) {
-
-            return;
-
-        }
-
-
-        let evenement =
-            evenementSelectionne;
-
-
-        let donnees =
-            {
-                ...evenement.donnees
-            };
-
-
-        // Retirer de la ligne
-
-        lignes[donnees.ligne] =
-            lignes[donnees.ligne].filter(
-                function (element) {
-
-                    return (
-                        element.element !== evenement
-                    );
-
-                }
-            );
-
-
-        // Retirer de la page
-
-        evenement.remove();
-
-
-        // Historique
-
-        historique.push({
-
-            type: "suppression",
-
-            element: evenement,
-
-            donnees: donnees
-
-        });
-
-
-        historiqueRefait = [];
-
-
-        fermerModification();
-
-    }
-);
-
-
-// ============================================================
-// ANNULER UNE ACTION
-// ============================================================
-
-boutonAnnuler.addEventListener(
-    "click",
-    function () {
-
-
-        if (
-            historique.length === 0
-        ) {
-
-            return;
-
-        }
-
-
-        let action =
-            historique.pop();
-
-
-        // ----------------------------------------------------
-        // Annuler une création
-        // ----------------------------------------------------
-
-        if (
-            action.type === "creation"
-        ) {
-
-            action.element.remove();
-
-
-            lignes[action.ligne] =
-                lignes[action.ligne].filter(
-                    function (element) {
-
-                        return (
-                            element.element !==
-                            action.element
-                        );
-
-                    }
-                );
-
-        }
-
-
-        // ----------------------------------------------------
-        // Annuler une suppression
-        // ----------------------------------------------------
-
-        else if (
-            action.type === "suppression"
-        ) {
-
-            restaurerEvenement(
-                action.element,
-                action.donnees
-            );
-
-        }
-
-
-        // ----------------------------------------------------
-        // Annuler une modification
-        // ----------------------------------------------------
-
-        else if (
-            action.type === "modification"
-        ) {
-
-            appliquerDonnees(
-                action.element,
-                action.anciennesDonnees
-            );
-
-        }
-
-
-        historiqueRefait.push(
-            action
-        );
-
-    }
-);
-
-
-// ============================================================
-// REFAIRE UNE ACTION
-// ============================================================
-
-boutonRefaire.addEventListener(
-    "click",
-    function () {
-
-
-        if (
-            historiqueRefait.length === 0
-        ) {
-
-            return;
-
-        }
-
-
-        let action =
-            historiqueRefait.pop();
-
-
-        // ----------------------------------------------------
-        // Refaire une création
-        // ----------------------------------------------------
-
-        if (
-            action.type === "creation"
-        ) {
-
-            restaurerEvenement(
-                action.element,
-                action.element.donnees
-            );
-
-        }
-
-
-        // ----------------------------------------------------
-        // Refaire une suppression
-        // ----------------------------------------------------
-
-        else if (
-            action.type === "suppression"
-        ) {
-
-            action.element.remove();
-
-
-            lignes[action.donnees.ligne] =
-                lignes[action.donnees.ligne].filter(
-                    function (element) {
-
-                        return (
-                            element.element !==
-                            action.element
-                        );
-
-                    }
-                );
-
-        }
-
-
-        // ----------------------------------------------------
-        // Refaire une modification
-        // ----------------------------------------------------
-
-        else if (
-            action.type === "modification"
-        ) {
-
-            appliquerDonnees(
-                action.element,
-                action.nouvellesDonnees
-            );
-
-        }
-
-
-        historique.push(
-            action
-        );
-
-    }
-);
-
-
-// ============================================================
-// RESTAURER UN ÉVÉNEMENT
-// ============================================================
-
-function restaurerEvenement(
-    evenement,
-    donnees
-) {
-
-    evenement.donnees = {
-        ...donnees
-    };
-
-
-    appliquerDonnees(
-        evenement,
-        donnees
-    );
-
-
-    if (
-        !document.body.contains(evenement)
-    ) {
-
-        timelineEvents.appendChild(
-            evenement
-        );
-
-    }
-
-}
-
-
-// ============================================================
-// APPLIQUER DES DONNÉES À UN ÉVÉNEMENT
-// ============================================================
-
-function appliquerDonnees(
-    evenement,
-    donnees
-) {
-
-
-    // Retirer des anciennes lignes
-
-    lignes.forEach(
-        function (ligne) {
-
-            let index =
-                ligne.findIndex(
-                    function (element) {
-
-                        return (
-                            element.element ===
-                            evenement
-                        );
-
-                    }
-                );
-
-
-            if (index !== -1) {
-
-                ligne.splice(
-                    index,
-                    1
-                );
-
-            }
-
-        }
-    );
-
-
-    // Données
-
-    evenement.donnees = {
-        ...donnees
-    };
-
-
-    // Visuel
-
-    evenement.style.backgroundColor =
-        donnees.couleur;
-
-
-    evenement.style.top =
-        (donnees.ligne * 100 + 20) +
-        "px";
-
-
-    evenement.style.left =
-        (
-            (donnees.debut - debutVisibleFrise) *
-            pixelsParJour
-        ) +
-        "px";
-
-
-    evenement.style.width =
-        Math.max(
-            donnees.fin -
-            donnees.debut,
-            120
-        ) + "px";
-
-
-    evenement.querySelector(
-        ".titreEvenement"
-    ).textContent =
-        donnees.titre;
-
-
-    evenement.querySelector(
-        ".dateEvenement"
-    ).textContent =
-        formaterDate(
-            donnees.jourDebut,
-            donnees.moisDebut,
-            donnees.anneeDebut
-        )
-        +
-        " → "
-        +
-        formaterDate(
-            donnees.jourFin,
-            donnees.moisFin,
-            donnees.anneeFin
-        );
-
-
-    // Ligne
-
-    if (!lignes[donnees.ligne]) {
-
-        lignes[donnees.ligne] = [];
-
-    }
-
-
-    lignes[donnees.ligne].push({
-
-        debut: donnees.debut,
-
-        fin: donnees.fin,
-
-        element: evenement
-
-    });
-
-}
-
-
-// ============================================================
-// CENTRER LA VUE SUR UN ÉVÉNEMENT
-// ============================================================
-
-function centrerSurEvenement(
-    evenement
-) {
-
-    let position =
-        parseFloat(
-            evenement.style.left
-        );
-
-
-    let largeur =
-        parseFloat(
-            evenement.style.width
-        );
-
-
-    let centreEvenement =
-        (
-            position +
-            largeur / 2
-        ) * coefficient;
-
-
-    let centreWorkspace =
-        workspace.clientWidth / 2;
-
-
-    offsetX =
-        centreWorkspace -
-        centreEvenement;
-
-
-    mettreAJourFrise();
-
-}
-
-
-// ============================================================
-// DÉPLACEMENT DE LA FRISE
-// ============================================================
-
-let deplacement = false;
-
-let debutSourisX = 0;
-let debutSourisY = 0;
-
-let offsetDepartX = 0;
-let offsetDepartY = 0;
-
-
-workspace.addEventListener(
-    "pointerdown",
-    function (event) {
-
-
-        // Ne pas déplacer quand on clique sur un bouton
-        // ou un événement
-
-        if (
-            event.target.closest(
-                ".evenement"
-            )
-        ) {
-
-            return;
-
-        }
-
-
-        deplacement = true;
-
-
-        debutSourisX =
-            event.clientX;
-
-
-        debutSourisY =
-            event.clientY;
-
-
-        offsetDepartX =
-            offsetX;
-
-
-        offsetDepartY =
-            offsetY;
-
-
-        workspace.setPointerCapture(
-            event.pointerId
-        );
-
-    }
-);
-
-
-workspace.addEventListener(
-    "pointermove",
-    function (event) {
-
-
-        if (!deplacement) {
-
-            return;
-
-        }
-
-
-        let differenceX =
-            event.clientX -
-            debutSourisX;
-
-
-        let differenceY =
-            event.clientY -
-            debutSourisY;
-
-
-        offsetX =
-            offsetDepartX +
-            differenceX;
-
-
-        offsetY =
-            offsetDepartY +
-            differenceY;
-
-
-        mettreAJourFrise();
-
-    }
-);
-
-
-workspace.addEventListener(
-    "pointerup",
-    function () {
-
-        deplacement = false;
-
-    }
-);
-
-
-workspace.addEventListener(
-    "pointercancel",
-    function () {
-
-        deplacement = false;
-
-    }
-);
-
-
-// ============================================================
-// CLIQUER DANS LE VIDE
-// ============================================================
-
-workspace.addEventListener(
-    "click",
-    function (event) {
-
-
-        if (
-            event.target === workspace
-        ) {
-
-            if (
-                evenementSelectionne !== null
-            ) {
-
-                evenementSelectionne.classList.remove(
-                    "selectionne"
-                );
-
-                evenementSelectionne = null;
-
-            }
-
-        }
-
-    }
-);
-
-
-// ============================================================
-// INITIALISATION
-// ============================================================
-
-mettreAJourFrise();
+window.addEventListener("resize", dessiner);
+toutVoir();

@@ -581,3 +581,25 @@ main {
 
     background-color: black;
 }
+
+
+
+/* ===== Ajouts version 2 (à coller à la fin de style.css) ===== */
+.index2-body { height: 100dvh; font-family: Arial, sans-serif; }
+header { height: auto; min-height: 70px; flex-wrap: wrap; padding: 6px 10px; }
+main { min-height: 0; }
+#axe { position: absolute; left: 0; width: 100%; height: 3px; background: black; }
+#workspace .graduations { height: 0; }
+.trait { position: absolute; width: 2px; pointer-events: none; }
+#evenements .evenement { height: 64px; min-height: 0; padding: 4px; overflow: hidden; font: bold 14px Arial, sans-serif; }
+.titreEvenement, .dateEvenement { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dateEvenement { font-weight: normal; font-size: 12px; }
+
+@media (max-width: 600px) {
+    header { gap: 6px; margin-bottom: 0; }
+    header h3 { display: none; }
+    header button { padding: 8px; min-height: 40px; }
+    main { padding: 4px; }
+    .modalContentNouvelElement, .modalContentModifierEvenement { width: 94vw; max-height: 90dvh; padding: 16px; }
+    input, select { font-size: 16px !important; }
+}
